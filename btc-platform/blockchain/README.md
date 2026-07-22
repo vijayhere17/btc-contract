@@ -1,57 +1,62 @@
-# Sample Hardhat 3 Project (`mocha` and `ethers`)
+# Quantara — Blockchain
 
-This project showcases a Hardhat 3 project using `mocha` for tests and the `ethers` library for Ethereum interactions.
+BNB Smart Chain smart contracts for the Quantara package / reward platform.
 
-To learn more about Hardhat 3, please visit the [Getting Started guide](https://hardhat.org/docs/getting-started#getting-started-with-hardhat-3). To share your feedback, join our [Hardhat 3](https://hardhat.org/hardhat3-telegram-group) Telegram group or [open an issue](https://github.com/NomicFoundation/hardhat/issues/new) in our GitHub issue tracker.
+## Stack
 
-## Project Overview
+- Hardhat 3 + ethers.js v6 + Mocha
+- OpenZeppelin Contracts v5
+- Solidity `0.8.28`
 
-This example project includes:
+## Architecture
 
-- A simple Hardhat configuration file.
-- Foundry-compatible Solidity unit tests.
-- TypeScript integration tests using `mocha` and ethers.js
-- Examples demonstrating how to connect to different types of networks, including locally simulating OP mainnet.
+```
+BTCPlanCore
+  ├── registration / sponsor tree
+  ├── package activation & progression
+  └── package completion (notified by IncomeManager)
 
-## Usage
+TreasuryManager
+  └── 25% ROI / 3% Reserve / 2% Community / 70% Working (65% + 5% charity)
 
-### Running Tests
+IncomeManager  ← single source of truth for income + caps
+  ├── ROI cap: 3X principal
+  ├── Total cap: 4X principal (ROI + Contribution + Booster + Rank + Community)
+  └── notifies BTCPlanCore.completePackage on cap
 
-To run all the tests in the project, execute the following command:
-
-```shell
-npx hardhat test
+Reward calculators (no cap duplication):
+  InterdependentReward → IncomeManager + Treasury.paySelfRoi
+  ContributionReward   → IncomeManager + Treasury.payWorkingIncome
+  ContributionBooster  → IncomeManager + Treasury.payWorkingIncome
+  RankReward           → IncomeManager + Treasury.payWorkingIncome
+  CommunityBuilder     → IncomeManager + Treasury.payCommunityBuilder
 ```
 
-You can also selectively run the Solidity or `mocha` tests:
+## Package progression
 
-```shell
-npx hardhat test solidity
+`50 C1 → 50 C2 → 100 C1 → 100 C2 → … → 10000 C1 → 10000 C2 → unlimited 10000 topups`
+
+No skip, no downgrade. Next package validated on-chain.
+
+## Commands
+
+```bash
+npm install
+npx hardhat build
 npx hardhat test mocha
+npx hardhat run scripts/deploy.ts
+npx hardhat run scripts/testFlow.ts
+npx hardhat run scripts/testIncomeCap.ts
 ```
 
-### Make a deployment to Sepolia
+## Deploy order
 
-This project includes an example Ignition module to deploy the contract. You can deploy this module to a locally simulated chain or to Sepolia.
+1. MockBTCB + MockBTCPriceFeed (dev)
+2. IncomeManager
+3. TreasuryManager
+4. BTCPlanCore
+5. InterdependentReward / ContributionReward / ContributionBooster / RankReward
+6. CommunityBuilder
+7. Wire setters + IncomeManager authorizations + Treasury working payers
 
-To run the deployment to a local chain:
-
-```shell
-npx hardhat ignition deploy ignition/modules/Counter.ts
-```
-
-To run the deployment to Sepolia, you need an account with funds to send the transaction. The provided Hardhat configuration includes a Configuration Variable called `SEPOLIA_PRIVATE_KEY`, which you can use to set the private key of the account you want to use.
-
-You can set the `SEPOLIA_PRIVATE_KEY` variable using the `hardhat-keystore` plugin or by setting it as an environment variable.
-
-To set the `SEPOLIA_PRIVATE_KEY` config variable using `hardhat-keystore`:
-
-```shell
-npx hardhat keystore set SEPOLIA_PRIVATE_KEY
-```
-
-After setting the variable, you can run the deployment with the Sepolia network:
-
-```shell
-npx hardhat ignition deploy --network sepolia ignition/modules/Counter.ts
-```
+See `scripts/deploy.ts`.

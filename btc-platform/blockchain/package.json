@@ -4,7 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "hardhat build",
+    "test": "hardhat test mocha",
+    "deploy": "hardhat run scripts/deploy.ts",
+    "test:flow": "hardhat run scripts/testFlow.ts",
+    "test:cap": "hardhat run scripts/testIncomeCap.ts"
   },
   "keywords": [],
   "author": "",

@@ -1,160 +1,68 @@
 import hre from "hardhat";
 
+/**
+ * Deploys the system and exercises income cap completion.
+ */
 async function main() {
-    const { ethers } = await hre.network.connect();
+  const { ethers } = await hre.network.connect();
+  const [owner] = await ethers.getSigners();
 
-    console.log("Deploying contracts...\n");
+  console.log("Income cap smoke test\n");
 
-    const [
-        owner,
-        user1,
-        user2,
-        user3,
-        user4,
-        user5
-    ] = await ethers.getSigners();
+  const mockBTCB = await ethers.deployContract("MockBTCB");
+  const priceFeed = await ethers.deployContract("MockBTCPriceFeed", [60000]);
+  const incomeManager = await ethers.deployContract("IncomeManager");
+  const treasury = await ethers.deployContract("TreasuryManager", [
+    await mockBTCB.getAddress(),
+  ]);
+  const core = await ethers.deployContract("BTCPlanCore", [
+    await mockBTCB.getAddress(),
+    await priceFeed.getAddress(),
+  ]);
+  const interdependentReward = await ethers.deployContract(
+    "InterdependentReward"
+  );
 
-    console.log("Owner :", owner.address);
-    console.log("User1 :", user1.address);
-    console.log("User2 :", user2.address);
-    console.log("User3 :", user3.address);
+  await core.setTreasury(await treasury.getAddress());
+  await core.setIncomeManager(await incomeManager.getAddress());
+  await core.setInterdependentReward(await interdependentReward.getAddress());
 
-    const mockBTCB =
-    await ethers.deployContract(
-        "MockBTCB"
-    );
+  await treasury.setCoreContract(await core.getAddress());
+  await treasury.setRewardContract(await interdependentReward.getAddress());
 
-await mockBTCB.waitForDeployment();
+  await incomeManager.setCoreContract(await core.getAddress());
+  await incomeManager.setAuthorizedContract(await core.getAddress(), true);
+  await incomeManager.setAuthorizedContract(owner.address, true);
 
-console.log(
-    "\nMockBTCB:",
-    await mockBTCB.getAddress()
-);
+  await interdependentReward.setCoreContract(await core.getAddress());
+  await interdependentReward.setTreasury(await treasury.getAddress());
+  await interdependentReward.setIncomeManager(await incomeManager.getAddress());
 
-const priceFeed =
-    await ethers.deployContract(
-        "MockBTCPriceFeed",
-        [60000]
-    );
+  await core.register(ethers.ZeroAddress);
+  await mockBTCB.approve(await core.getAddress(), ethers.MaxUint256);
+  await core.activatePackage(50);
 
-await priceFeed.waitForDeployment();
+  const principal = await incomeManager.principal(owner.address);
+  console.log("Principal:", principal.toString());
 
-console.log(
-    "MockBTCPriceFeed:",
-    await priceFeed.getAddress()
-);
+  await incomeManager.recordIncome(owner.address, principal * 3n, 0);
 
-const core =
-    await ethers.deployContract(
-        "BTCPlanCore",
-        [
-            await mockBTCB.getAddress(),
-            await priceFeed.getAddress(),
-        ]
-    );
+  console.log("ROI earned:", (await incomeManager.roiEarned(owner.address)).toString());
+  console.log(
+    "Package completed:",
+    (await core.users(owner.address)).packageCompleted
+  );
+  console.log(
+    "ROI active:",
+    (await interdependentReward.roiAccounts(owner.address)).isActive
+  );
 
-await core.waitForDeployment();
-
-console.log(
-    "BTCPlanCore:",
-    await core.getAddress()
-);
-
-const treasury =
-    await ethers.deployContract(
-        "TreasuryManager",
-        [
-            await mockBTCB.getAddress(),
-        ]
-    );
-
-await treasury.waitForDeployment();
-
-console.log(
-    "Treasury:",
-    await treasury.getAddress()
-);
-
-const rankReward =
-    await ethers.deployContract(
-        "RankReward",
-        [
-            await mockBTCB.getAddress(),
-        ]
-    );
-
-await rankReward.waitForDeployment();
-
-console.log(
-    "RankReward:",
-    await rankReward.getAddress()
-);
-
-const incomeManager =
-    await ethers.deployContract(
-        "IncomeManager"
-    );
-
-await incomeManager.waitForDeployment();
-
-console.log(
-    "IncomeManager:",
-    await incomeManager.getAddress()
-);
-
-const interdependentReward =
-    await ethers.deployContract(
-        "InterdependentReward",
-        [
-            await mockBTCB.getAddress(),
-        ]
-    );
-
-await interdependentReward.waitForDeployment();
-
-const contributionReward =
-    await ethers.deployContract(
-        "ContributionReward"
-    );
-
-await contributionReward.waitForDeployment();
-
-const contributionBooster =
-    await ethers.deployContract(
-        "ContributionBooster"
-    );
-
-await contributionBooster.waitForDeployment();
-
-const communityBuilder =
-    await ethers.deployContract(
-        "CommunityBuilder"
-    );
-
-await communityBuilder.waitForDeployment();
-
-console.log(
-    "InterdependentReward:",
-    await interdependentReward.getAddress()
-);
-
-console.log(
-    "ContributionReward:",
-    await contributionReward.getAddress()
-);
-
-console.log(
-    "ContributionBooster:",
-    await contributionBooster.getAddress()
-);
-
-console.log(
-    "CommunityBuilder:",
-    await communityBuilder.getAddress()
-);
+  const [nextPkg, nextCycle] = await core.getNextEligiblePackage(owner.address);
+  console.log("Next eligible:", nextPkg.toString(), "cycle", nextCycle.toString());
+  console.log("\nIncome cap smoke OK");
 }
 
 main().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
+  console.error(error);
+  process.exitCode = 1;
 });
