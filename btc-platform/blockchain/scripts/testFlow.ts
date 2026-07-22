@@ -49,6 +49,7 @@ async function main() {
   await treasury.setWorkingPayer(await rankReward.getAddress(), true);
 
   await incomeManager.setCoreContract(await core.getAddress());
+  await incomeManager.setRankReward(await rankReward.getAddress());
   await incomeManager.setAuthorizedContract(await core.getAddress(), true);
   await incomeManager.setAuthorizedContract(
     await interdependentReward.getAddress(),
@@ -76,16 +77,34 @@ async function main() {
   await contributionReward.setCoreContract(await core.getAddress());
   await contributionReward.setIncomeManager(await incomeManager.getAddress());
   await contributionReward.setTreasury(await treasury.getAddress());
+  await contributionReward.setRankReward(await rankReward.getAddress());
 
   await contributionBooster.setCoreContract(await core.getAddress());
   await contributionBooster.setIncomeManager(await incomeManager.getAddress());
   await contributionBooster.setTreasury(await treasury.getAddress());
+  await contributionBooster.setRankReward(await rankReward.getAddress());
 
   await rankReward.setCoreContract(await core.getAddress());
   await rankReward.setRewardContract(await interdependentReward.getAddress());
   await rankReward.setIncomeManager(await incomeManager.getAddress());
   await rankReward.setTreasury(await treasury.getAddress());
   await rankReward.setCommunityBuilder(await communityBuilder.getAddress());
+  await rankReward.setSameRankReporter(
+    await interdependentReward.getAddress(),
+    true
+  );
+  await rankReward.setSameRankReporter(
+    await contributionReward.getAddress(),
+    true
+  );
+  await rankReward.setSameRankReporter(
+    await contributionBooster.getAddress(),
+    true
+  );
+  await rankReward.setSameRankReporter(
+    await communityBuilder.getAddress(),
+    true
+  );
 
   await communityBuilder.setRankRewardContract(await rankReward.getAddress());
   await communityBuilder.setIncomeManager(await incomeManager.getAddress());
