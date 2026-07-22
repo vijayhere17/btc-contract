@@ -4,133 +4,79 @@ import { network } from "hardhat";
 const { ethers } = await network.connect();
 
 describe("ContributionBooster", function () {
-  it("Should activate booster and give 10% direct contribution reward", async function () {
-    const [owner, sponsor, user] =
-      await ethers.getSigners();
+  async function setup() {
+    const [owner, sponsor, user] = await ethers.getSigners();
 
-    const booster = await ethers.deployContract(
-      "ContributionBooster"
-    );
+    const mockBTCB = await ethers.deployContract("MockBTCB");
+    const treasury = await ethers.deployContract("TreasuryManager", [
+      await mockBTCB.getAddress(),
+    ]);
+    const income = await ethers.deployContract("IncomeManager");
+    const booster = await ethers.deployContract("ContributionBooster");
 
     await booster.setCoreContract(owner.address);
+    await booster.setIncomeManager(await income.getAddress());
+    await booster.setTreasury(await treasury.getAddress());
 
-    // Register sponsor and direct user
-    await booster.registerUser(
-      sponsor.address,
-      ethers.ZeroAddress
-    );
+    await treasury.setCoreContract(owner.address);
+    await treasury.setWorkingPayer(await booster.getAddress(), true);
 
-    await booster.registerUser(
-      user.address,
-      sponsor.address
-    );
+    await income.setAuthorizedContract(owner.address, true);
+    await income.setAuthorizedContract(await booster.getAddress(), true);
 
-    // Sponsor activates 1000 package within 30 days
-    await booster.processPackage(
-      sponsor.address,
-      1000
-    );
+    await income.startPackage(sponsor.address, 1_000_000n);
 
-    expect(
-      await booster.isBoosterActive(sponsor.address)
-    ).to.equal(true);
+    await booster.registerUser(sponsor.address, ethers.ZeroAddress);
+    await booster.registerUser(user.address, sponsor.address);
 
-    // Direct user contributes 10000 units
-    await booster.processDirectContribution(
-      user.address,
-      10000n
-    );
+    return { owner, sponsor, user, mockBTCB, treasury, income, booster };
+  }
 
-    // Sponsor gets 10% = 1000
-    const sponsorAccount =
-      await booster.boosterAccounts(
-        sponsor.address
-      );
+  it("Should activate booster and give extra 5% direct contribution reward", async function () {
+    const { sponsor, user, mockBTCB, treasury, booster, income } =
+      await setup();
 
-    expect(
-      sponsorAccount.boosterIncome
-    ).to.equal(1000n);
+    await booster.processPackage(sponsor.address, 1000);
+    expect(await booster.isBoosterActive(sponsor.address)).to.equal(true);
+
+    const contributionAmount = 10000n;
+    await mockBTCB.transfer(await treasury.getAddress(), contributionAmount);
+    await treasury.processContribution(contributionAmount);
+
+    await booster.processDirectContribution(user.address, contributionAmount);
+
+    const sponsorAccount = await booster.boosterAccounts(sponsor.address);
+    expect(sponsorAccount.boosterIncome).to.equal(500n); // 5%
+    expect(await income.boosterEarned(sponsor.address)).to.equal(500n);
+    expect(await mockBTCB.balanceOf(sponsor.address)).to.equal(500n);
   });
 
   it("Should not qualify booster after 30 days from joining", async function () {
-  const [owner, user] = await ethers.getSigners();
+    const { user, booster } = await setup();
 
-  const booster = await ethers.deployContract(
-    "ContributionBooster"
-  );
+    await ethers.provider.send("evm_increaseTime", [31 * 24 * 60 * 60]);
+    await ethers.provider.send("evm_mine", []);
 
-  await booster.setCoreContract(owner.address);
+    await booster.processPackage(user.address, 1000);
+    expect(await booster.isBoosterActive(user.address)).to.equal(false);
+  });
 
-  await booster.registerUser(
-    user.address,
-    ethers.ZeroAddress
-  );
+  it("Should stop booster income after booster expires", async function () {
+    const { sponsor, user, mockBTCB, treasury, booster } = await setup();
 
-  await ethers.provider.send(
-    "evm_increaseTime",
-    [31 * 24 * 60 * 60]
-  );
+    await booster.processPackage(sponsor.address, 1000);
 
-  await ethers.provider.send("evm_mine", []);
+    await ethers.provider.send("evm_increaseTime", [31 * 24 * 60 * 60]);
+    await ethers.provider.send("evm_mine", []);
 
-  await booster.processPackage(
-    user.address,
-    1000
-  );
+    const contributionAmount = 10000n;
+    await mockBTCB.transfer(await treasury.getAddress(), contributionAmount);
+    await treasury.processContribution(contributionAmount);
 
-  expect(
-    await booster.isBoosterActive(user.address)
-  ).to.equal(false);
-});
+    await booster.processDirectContribution(user.address, contributionAmount);
 
-it("Should stop 10% booster income after booster expires", async function () {
-  const [owner, sponsor, user] =
-    await ethers.getSigners();
-
-  const booster = await ethers.deployContract(
-    "ContributionBooster"
-  );
-
-  await booster.setCoreContract(owner.address);
-
-  await booster.registerUser(
-    sponsor.address,
-    ethers.ZeroAddress
-  );
-
-  await booster.registerUser(
-    user.address,
-    sponsor.address
-  );
-
-  await booster.processPackage(
-    sponsor.address,
-    1000
-  );
-
-  await ethers.provider.send(
-    "evm_increaseTime",
-    [31 * 24 * 60 * 60]
-  );
-
-  await ethers.provider.send("evm_mine", []);
-
-  await booster.processDirectContribution(
-    user.address,
-    10000n
-  );
-
-  const sponsorAccount =
-    await booster.boosterAccounts(
-      sponsor.address
-    );
-
-  expect(
-    sponsorAccount.boosterIncome
-  ).to.equal(0n);
-
-  expect(
-    await booster.isBoosterActive(sponsor.address)
-  ).to.equal(false);
-});
+    const sponsorAccount = await booster.boosterAccounts(sponsor.address);
+    expect(sponsorAccount.boosterIncome).to.equal(0n);
+    expect(await booster.isBoosterActive(sponsor.address)).to.equal(false);
+  });
 });

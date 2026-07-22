@@ -1,200 +1,287 @@
 // SPDX-License-Identifier: MIT
-
 pragma solidity ^0.8.28;
 
-interface IRankCap {
-    function getIncomeCapMultiplier(
-        address user
-    ) external view returns (uint256);
-}
+import {IBTCPlanCore} from "./interfaces/IBTCPlanCore.sol";
+import {IIncomeManager} from "./interfaces/IIncomeManager.sol";
 
-contract IncomeManager {
-
+/**
+ * @title IncomeManager
+ * @notice Single source of truth for user income tracking and cap enforcement.
+ * @dev Reward contracts must call recordIncome. Cap validation lives only here.
+ *
+ * Caps (per active package principal):
+ * - ROI: 3X principal
+ * - Total (ROI + Contribution + Booster + Rank + Community): 4X principal
+ *
+ * When either ROI or Total cap is reached, package completion is notified to BTCPlanCore.
+ */
+contract IncomeManager is IIncomeManager {
     address public owner;
-
-    IRankCap public rankReward;
+    IBTCPlanCore public coreContract;
 
     mapping(address => bool) public authorizedContracts;
 
     struct UserIncome {
-    uint256 principal;
+        uint256 principal;
+        uint256 roiEarned;
+        uint256 contributionEarned;
+        uint256 boosterEarned;
+        uint256 rankEarned;
+        uint256 communityEarned;
+        uint256 totalEarned;
+        bool packageActive;
+    }
 
-    uint256 roiEarned;
+    mapping(address => UserIncome) public incomes;
 
-    uint256 contributionEarned;
+    uint256 public constant ROI_CAP_MULTIPLIER = 3;
+    uint256 public constant TOTAL_CAP_MULTIPLIER = 4;
 
-    uint256 boosterEarned;
+    event AuthorizedContractUpdated(address indexed contractAddress, bool status);
+    event CoreContractUpdated(address indexed coreContract);
+    event PackageStarted(address indexed user, uint256 principal);
+    event IncomeRecorded(
+        address indexed user,
+        IncomeType indexed incomeType,
+        uint256 requested,
+        uint256 accepted,
+        uint256 totalEarned
+    );
+    event PackageIncomeCompleted(address indexed user, bool roiCap, bool totalCap);
 
-    uint256 rankEarned;
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Only owner");
+        _;
+    }
 
-    uint256 communityEarned;
-
-    uint256 totalEarned;
-}
-
-mapping(address => UserIncome) public incomes;
+    modifier onlyAuthorized() {
+        require(authorizedContracts[msg.sender], "Not authorized");
+        _;
+    }
 
     constructor() {
         owner = msg.sender;
     }
 
-    function setRankReward(
-        address _rankReward
-    ) external {
-        require(msg.sender == owner, "Only owner");
-        require(
-            _rankReward != address(0),
-            "Invalid rank reward"
-        );
-
-        rankReward = IRankCap(_rankReward);
+    function setCoreContract(address _coreContract) external onlyOwner {
+        require(_coreContract != address(0), "Invalid core");
+        coreContract = IBTCPlanCore(_coreContract);
+        emit CoreContractUpdated(_coreContract);
     }
 
     function setAuthorizedContract(
         address contractAddress,
         bool status
-    ) external {
-        require(msg.sender == owner, "Only owner");
-        require(
-            contractAddress != address(0),
-            "Invalid contract"
-        );
-
+    ) external onlyOwner {
+        require(contractAddress != address(0), "Invalid contract");
         authorizedContracts[contractAddress] = status;
+        emit AuthorizedContractUpdated(contractAddress, status);
     }
 
-    function addPrincipal(
+    /**
+     * @notice Starts a new package income window. Resets all earned counters.
+     * @dev Called by BTCPlanCore on package activation.
+     */
+    function startPackage(
         address user,
-        uint256 amount
-    ) external {
-        require(
-            authorizedContracts[msg.sender],
-            "Not authorized"
-        );
+        uint256 packagePrincipal
+    ) external onlyAuthorized {
+        require(user != address(0), "Invalid user");
+        require(packagePrincipal > 0, "Invalid principal");
 
+        incomes[user] = UserIncome({
+            principal: packagePrincipal,
+            roiEarned: 0,
+            contributionEarned: 0,
+            boosterEarned: 0,
+            rankEarned: 0,
+            communityEarned: 0,
+            totalEarned: 0,
+            packageActive: true
+        });
+
+        emit PackageStarted(user, packagePrincipal);
+    }
+
+    /**
+     * @notice Records income after applying ROI and Total caps.
+     * @return acceptedAmount Amount accepted under remaining caps (may be 0).
+     */
+    function recordIncome(
+        address user,
+        uint256 amount,
+        IncomeType incomeType
+    ) external onlyAuthorized returns (uint256 acceptedAmount) {
         require(user != address(0), "Invalid user");
         require(amount > 0, "Invalid amount");
 
-        incomes[user].principal += amount;
-    }
+        UserIncome storage income = incomes[user];
 
-    
-    
-
-
-    function recordIncome(
-    address user,
-    uint256 amount,
-    bool isWorkingIncome
-) external returns (uint256) {
-    require(
-        authorizedContracts[msg.sender],
-        "Not authorized"
-    );
-
-    require(user != address(0), "Invalid user");
-    require(amount > 0, "Invalid amount");
-
-    uint256 acceptedAmount = amount;
-
-    if (isWorkingIncome) {
-
-        uint256 remainingWorkingCap =
-            getRemainingWorkingCap(user);
-
-        if (remainingWorkingCap == 0) {
+        // Recipients without an active package cannot earn; return 0 so callers
+        // (e.g. contribution/rank payouts during activation) are not blocked.
+        if (!income.packageActive || income.principal == 0) {
+            emit IncomeRecorded(user, incomeType, amount, 0, income.totalEarned);
             return 0;
         }
 
-        if (acceptedAmount > remainingWorkingCap) {
-            acceptedAmount =
-                remainingWorkingCap;
-        }
-
-        incomes[user].totalEarned += acceptedAmount;
-
-    } else {
-
-        uint256 remainingRoiCap =
-            getRemainingRoiCap(user);
-
-        if (remainingRoiCap == 0) {
+        uint256 remainingTotal = _remainingTotalCap(income);
+        if (remainingTotal == 0) {
+            emit IncomeRecorded(user, incomeType, amount, 0, income.totalEarned);
             return 0;
         }
 
-        if (acceptedAmount > remainingRoiCap) {
-            acceptedAmount =
-                remainingRoiCap;
+        acceptedAmount = amount;
+
+        if (incomeType == IncomeType.ROI) {
+            uint256 remainingRoi = _remainingRoiCap(income);
+            if (remainingRoi == 0) {
+                emit IncomeRecorded(user, incomeType, amount, 0, income.totalEarned);
+                return 0;
+            }
+            if (acceptedAmount > remainingRoi) {
+                acceptedAmount = remainingRoi;
+            }
         }
 
-        incomes[user].roiEarned += acceptedAmount;
-incomes[user].totalEarned += acceptedAmount;
+        if (acceptedAmount > remainingTotal) {
+            acceptedAmount = remainingTotal;
+        }
+
+        if (acceptedAmount == 0) {
+            emit IncomeRecorded(user, incomeType, amount, 0, income.totalEarned);
+            return 0;
+        }
+
+        if (incomeType == IncomeType.ROI) {
+            income.roiEarned += acceptedAmount;
+        } else if (incomeType == IncomeType.Contribution) {
+            income.contributionEarned += acceptedAmount;
+        } else if (incomeType == IncomeType.Booster) {
+            income.boosterEarned += acceptedAmount;
+        } else if (incomeType == IncomeType.Rank) {
+            income.rankEarned += acceptedAmount;
+        } else if (incomeType == IncomeType.Community) {
+            income.communityEarned += acceptedAmount;
+        } else {
+            revert("Invalid income type");
+        }
+
+        income.totalEarned += acceptedAmount;
+
+        emit IncomeRecorded(
+            user,
+            incomeType,
+            amount,
+            acceptedAmount,
+            income.totalEarned
+        );
+
+        _notifyPackageCompletionIfNeeded(user, income);
+
+        return acceptedAmount;
     }
 
-    return acceptedAmount;
-}
-
-function getRoiIncomeCap(
-    address user
-) public view returns (uint256) {
-
-    uint256 multiplier = 3;
-
-    if (address(rankReward) != address(0)) {
-        multiplier =
-            rankReward.getIncomeCapMultiplier(user);
+    function getRoiCap(address user) public view returns (uint256) {
+        return incomes[user].principal * ROI_CAP_MULTIPLIER;
     }
 
-    return incomes[user].principal * multiplier;
-}
+    function getTotalCap(address user) public view returns (uint256) {
+        return incomes[user].principal * TOTAL_CAP_MULTIPLIER;
+    }
 
-function getRemainingRoiCap(
-    address user
-) public view returns (uint256) {
+    function getRemainingRoiCap(address user) public view returns (uint256) {
+        return _remainingRoiCap(incomes[user]);
+    }
 
-    uint256 cap =
-        getRoiIncomeCap(user);
+    function getRemainingTotalCap(address user) public view returns (uint256) {
+        return _remainingTotalCap(incomes[user]);
+    }
 
-    if (incomes[user].roiEarned >= cap) {
-    return 0;
-}
+    function isRoiCapReached(address user) external view returns (bool) {
+        return _remainingRoiCap(incomes[user]) == 0 && incomes[user].principal > 0;
+    }
 
-return cap - incomes[user].roiEarned;
-}
+    function isTotalCapReached(address user) external view returns (bool) {
+        return _remainingTotalCap(incomes[user]) == 0 && incomes[user].principal > 0;
+    }
 
-function getWorkingIncomeCap(
-    address user
-) public view returns (uint256) {
-    return incomes[user].principal * 4;
-}
+    function isPackageIncomeComplete(address user) public view returns (bool) {
+        UserIncome memory income = incomes[user];
+        if (income.principal == 0 || !income.packageActive) {
+            return false;
+        }
+        return _remainingRoiCap(income) == 0 || _remainingTotalCap(income) == 0;
+    }
 
-function isRoiCapReached(
-    address user
-) external view returns (bool) {
-    return getRemainingRoiCap(user) == 0;
-}
+    // Convenience getters for integrations / frontend / tests
+    function principal(address user) external view returns (uint256) {
+        return incomes[user].principal;
+    }
 
-function getRemainingWorkingCap(
-    address user
-) public view returns (uint256) {
-    uint256 cap = getWorkingIncomeCap(user);
+    function roiEarned(address user) external view returns (uint256) {
+        return incomes[user].roiEarned;
+    }
 
-if (incomes[user].totalEarned >= cap) {
-    return 0;
-}
+    function contributionEarned(address user) external view returns (uint256) {
+        return incomes[user].contributionEarned;
+    }
 
-return cap - incomes[user].totalEarned;
-}
+    function boosterEarned(address user) external view returns (uint256) {
+        return incomes[user].boosterEarned;
+    }
 
-function debugSetRoiIncome(
-    address user,
-    uint256 amount
-) external {
-    require(
-        msg.sender == owner,
-        "Only owner"
-    );
+    function rankEarned(address user) external view returns (uint256) {
+        return incomes[user].rankEarned;
+    }
 
-    incomes[user].roiEarned = amount;
-}
+    function communityEarned(address user) external view returns (uint256) {
+        return incomes[user].communityEarned;
+    }
+
+    function totalEarned(address user) external view returns (uint256) {
+        return incomes[user].totalEarned;
+    }
+
+    function _remainingRoiCap(
+        UserIncome memory income
+    ) internal pure returns (uint256) {
+        uint256 cap = income.principal * ROI_CAP_MULTIPLIER;
+        if (income.roiEarned >= cap) {
+            return 0;
+        }
+        return cap - income.roiEarned;
+    }
+
+    function _remainingTotalCap(
+        UserIncome memory income
+    ) internal pure returns (uint256) {
+        uint256 cap = income.principal * TOTAL_CAP_MULTIPLIER;
+        if (income.totalEarned >= cap) {
+            return 0;
+        }
+        return cap - income.totalEarned;
+    }
+
+    function _notifyPackageCompletionIfNeeded(
+        address user,
+        UserIncome storage income
+    ) internal {
+        if (!income.packageActive) {
+            return;
+        }
+
+        bool roiCap = _remainingRoiCap(income) == 0;
+        bool totalCap = _remainingTotalCap(income) == 0;
+
+        if (!roiCap && !totalCap) {
+            return;
+        }
+
+        income.packageActive = false;
+
+        emit PackageIncomeCompleted(user, roiCap, totalCap);
+
+        require(address(coreContract) != address(0), "Core not set");
+        coreContract.completePackage(user);
+    }
 }

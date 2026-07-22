@@ -4,84 +4,67 @@ import { network } from "hardhat";
 const { ethers } = await network.connect();
 
 describe("ContributionReward", function () {
-  it("Should distribute 5%, 3%, and 2% contribution income", async function () {
-    const [owner, level3, level2, level1, user] =
-      await ethers.getSigners();
+  it("Should distribute 5%, 3%, and 2% and pay from working fund", async function () {
+    const [owner, level3, level2, level1, user] = await ethers.getSigners();
 
-    const contributionReward =
-      await ethers.deployContract(
-        "ContributionReward"
-      );
-
-    await contributionReward.setCoreContract(
-      owner.address
+    const mockBTCB = await ethers.deployContract("MockBTCB");
+    const treasury = await ethers.deployContract("TreasuryManager", [
+      await mockBTCB.getAddress(),
+    ]);
+    const income = await ethers.deployContract("IncomeManager");
+    const contributionReward = await ethers.deployContract(
+      "ContributionReward"
     );
 
-    // Sponsor structure:
-    // Level3 -> Level2 -> Level1 -> User
+    // Minimal core mock: owner acts as core
+    await contributionReward.setCoreContract(owner.address);
+    await contributionReward.setIncomeManager(await income.getAddress());
+    await contributionReward.setTreasury(await treasury.getAddress());
 
-    await contributionReward.setSponsor(
-      level2.address,
-      level3.address
+    await treasury.setCoreContract(owner.address);
+    await treasury.setWorkingPayer(await contributionReward.getAddress(), true);
+
+    await income.setAuthorizedContract(owner.address, true);
+    await income.setAuthorizedContract(
+      await contributionReward.getAddress(),
+      true
     );
 
-    await contributionReward.setSponsor(
-      level1.address,
-      level2.address
-    );
+    // Give sponsors active packages so they can receive income
+    await income.startPackage(level1.address, 1_000_000n);
+    await income.startPackage(level2.address, 1_000_000n);
+    await income.startPackage(level3.address, 1_000_000n);
 
-    await contributionReward.setSponsor(
-      user.address,
-      level1.address
-    );
-
+    // Fund working pool via contribution processing
     const contributionAmount = 10000n;
+    await mockBTCB.transfer(await treasury.getAddress(), contributionAmount);
+    await treasury.processContribution(contributionAmount);
+
+    await contributionReward.setSponsor(level2.address, level3.address);
+    await contributionReward.setSponsor(level1.address, level2.address);
+    await contributionReward.setSponsor(user.address, level1.address);
 
     await contributionReward.processContribution(
       user.address,
       contributionAmount
     );
 
-    // Level 1 = 5%
-    expect(
-      await contributionReward.levelIncome(
-        level1.address,
-        1
-      )
-    ).to.equal(500n);
+    expect(await contributionReward.levelIncome(level1.address, 1)).to.equal(
+      500n
+    );
+    expect(await contributionReward.levelIncome(level2.address, 2)).to.equal(
+      300n
+    );
+    expect(await contributionReward.levelIncome(level3.address, 3)).to.equal(
+      200n
+    );
 
-    // Level 2 = 3%
-    expect(
-      await contributionReward.levelIncome(
-        level2.address,
-        2
-      )
-    ).to.equal(300n);
+    expect(await income.contributionEarned(level1.address)).to.equal(500n);
+    expect(await income.contributionEarned(level2.address)).to.equal(300n);
+    expect(await income.contributionEarned(level3.address)).to.equal(200n);
 
-    // Level 3 = 2%
-    expect(
-      await contributionReward.levelIncome(
-        level3.address,
-        3
-      )
-    ).to.equal(200n);
-
-    expect(
-      await contributionReward.contributionIncome(
-        level1.address
-      )
-    ).to.equal(500n);
-
-    expect(
-      await contributionReward.contributionIncome(
-        level2.address
-      )
-    ).to.equal(300n);
-
-    expect(
-      await contributionReward.contributionIncome(
-        level3.address
-      )
-    ).to.equal(200n);
+    expect(await mockBTCB.balanceOf(level1.address)).to.equal(500n);
+    expect(await mockBTCB.balanceOf(level2.address)).to.equal(300n);
+    expect(await mockBTCB.balanceOf(level3.address)).to.equal(200n);
   });
 });
