@@ -4,11 +4,11 @@ import { network } from "hardhat";
 const { ethers } = await network.connect();
 
 /**
- * End-to-end income cap + package completion flow.
+ * End-to-end independent caps + same-rank tracking.
  */
 describe("Quantara Integration", function () {
-  it("Should stop all income at 4X total and unlock next package", async function () {
-    const [owner, user] = await ethers.getSigners();
+  it("Should keep ROI 3X and Working 4X independent then unlock next package", async function () {
+    const [owner] = await ethers.getSigners();
 
     const mockBTCB = await ethers.deployContract("MockBTCB");
     const priceFeed = await ethers.deployContract("MockBTCPriceFeed", [60000]);
@@ -39,6 +39,7 @@ describe("Quantara Integration", function () {
     await treasury.setWorkingPayer(await rank.getAddress(), true);
 
     await income.setCoreContract(await core.getAddress());
+    await income.setRankReward(await rank.getAddress());
     await income.setAuthorizedContract(await core.getAddress(), true);
     await income.setAuthorizedContract(await reward.getAddress(), true);
     await income.setAuthorizedContract(await contribution.getAddress(), true);
@@ -54,10 +55,12 @@ describe("Quantara Integration", function () {
     await contribution.setCoreContract(await core.getAddress());
     await contribution.setIncomeManager(await income.getAddress());
     await contribution.setTreasury(await treasury.getAddress());
+    await contribution.setRankReward(await rank.getAddress());
 
     await booster.setCoreContract(await core.getAddress());
     await booster.setIncomeManager(await income.getAddress());
     await booster.setTreasury(await treasury.getAddress());
+    await booster.setRankReward(await rank.getAddress());
 
     await rank.setCoreContract(await core.getAddress());
     await rank.setRewardContract(await reward.getAddress());
@@ -69,23 +72,28 @@ describe("Quantara Integration", function () {
     await core.activatePackage(50);
 
     const principal = await income.principal(owner.address);
-    const half = principal / 2n;
 
-    // Mix of incomes totaling 4X (account for integer division dust)
-    await income.recordIncome(owner.address, principal * 2n, 0); // ROI 2X
-    await income.recordIncome(owner.address, half, 1);
-    await income.recordIncome(owner.address, half, 2);
-    await income.recordIncome(owner.address, half, 3);
-
-    const earnedSoFar = await income.totalEarned(owner.address);
-    const remaining = (await income.getTotalCap(owner.address)) - earnedSoFar;
-    await income.recordIncome(owner.address, remaining, 4);
-
-    expect(await income.totalEarned(owner.address)).to.equal(principal * 4n);
+    // Fill ROI 3X — unlocks package, does not touch working room
+    await income.recordIncome(owner.address, principal * 3n, 0);
+    expect(await income.roiEarned(owner.address)).to.equal(principal * 3n);
+    expect(await income.getRemainingWorkingCap(owner.address)).to.equal(
+      principal * 4n
+    );
     expect((await core.users(owner.address)).packageCompleted).to.equal(true);
     expect((await reward.roiAccounts(owner.address)).isActive).to.equal(false);
 
-    // Next package unlocks
+    // Fill Working 4X across types including SameRank
+    const quarter = principal;
+    await income.recordIncome(owner.address, quarter, 1); // Contribution
+    await income.recordIncome(owner.address, quarter, 2); // Booster
+    await income.recordIncome(owner.address, quarter, 3); // Rank
+    await income.recordIncome(owner.address, quarter, 4); // SameRank
+
+    expect(await income.workingEarned(owner.address)).to.equal(principal * 4n);
+    expect(await income.sameRankEarned(owner.address)).to.equal(quarter);
+    expect(await income.isWorkingCapReached(owner.address)).to.equal(true);
+
+    // Next package unlocks (already completed on ROI); activate C2
     const [nextPkg, nextCycle] = await core.getNextEligiblePackage(
       owner.address
     );

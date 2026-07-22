@@ -13,10 +13,12 @@ describe("ContributionBooster", function () {
     ]);
     const income = await ethers.deployContract("IncomeManager");
     const booster = await ethers.deployContract("ContributionBooster");
+    const rank = await ethers.deployContract("RankReward");
 
     await booster.setCoreContract(owner.address);
     await booster.setIncomeManager(await income.getAddress());
     await booster.setTreasury(await treasury.getAddress());
+    await booster.setRankReward(await rank.getAddress());
 
     await treasury.setCoreContract(owner.address);
     await treasury.setWorkingPayer(await booster.getAddress(), true);
@@ -29,10 +31,12 @@ describe("ContributionBooster", function () {
     await booster.registerUser(sponsor.address, ethers.ZeroAddress);
     await booster.registerUser(user.address, sponsor.address);
 
+    await rank.setSameRankReporter(await booster.getAddress(), true);
+
     return { owner, sponsor, user, mockBTCB, treasury, income, booster };
   }
 
-  it("Should activate booster and give extra 5% direct contribution reward", async function () {
+  it("Should activate booster and give 10% direct contribution reward", async function () {
     const { sponsor, user, mockBTCB, treasury, booster, income } =
       await setup();
 
@@ -46,9 +50,9 @@ describe("ContributionBooster", function () {
     await booster.processDirectContribution(user.address, contributionAmount);
 
     const sponsorAccount = await booster.boosterAccounts(sponsor.address);
-    expect(sponsorAccount.boosterIncome).to.equal(500n); // 5%
-    expect(await income.boosterEarned(sponsor.address)).to.equal(500n);
-    expect(await mockBTCB.balanceOf(sponsor.address)).to.equal(500n);
+    expect(sponsorAccount.boosterIncome).to.equal(1000n); // 10%
+    expect(await income.boosterEarned(sponsor.address)).to.equal(1000n);
+    expect(await mockBTCB.balanceOf(sponsor.address)).to.equal(1000n);
   });
 
   it("Should not qualify booster after 30 days from joining", async function () {

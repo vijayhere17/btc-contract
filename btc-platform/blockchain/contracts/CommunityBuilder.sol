@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {IIncomeManager} from "./interfaces/IIncomeManager.sol";
+import {IRankReward} from "./interfaces/IRankReward.sol";
 import {ITreasuryManager} from "./interfaces/ITreasuryManager.sol";
 
 /**
@@ -15,6 +16,7 @@ contract CommunityBuilder {
 
     ITreasuryManager public treasury;
     IIncomeManager public incomeManager;
+    IRankReward public rankReward;
 
     mapping(address => uint256) public userPoints;
     mapping(address => uint256) public communityIncome;
@@ -68,6 +70,7 @@ contract CommunityBuilder {
     function setRankRewardContract(address _rankRewardContract) external onlyOwner {
         require(_rankRewardContract != address(0), "Invalid rank contract");
         rankRewardContract = _rankRewardContract;
+        rankReward = IRankReward(_rankRewardContract);
         emit RankRewardContractUpdated(_rankRewardContract);
     }
 
@@ -176,6 +179,11 @@ contract CommunityBuilder {
         round.totalPaid += acceptedAmount;
 
         treasury.payCommunityBuilder(msg.sender, acceptedAmount);
+
+        // Community is eligible income for Same Rank bonus
+        if (address(rankReward) != address(0)) {
+            rankReward.processSameRankIncome(msg.sender, acceptedAmount);
+        }
 
         emit CommunityRewardClaimed(msg.sender, currentRound, acceptedAmount);
     }

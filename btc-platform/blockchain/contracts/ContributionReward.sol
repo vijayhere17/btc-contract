@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {IIncomeManager} from "./interfaces/IIncomeManager.sol";
+import {IRankReward} from "./interfaces/IRankReward.sol";
 import {ITreasuryManager} from "./interfaces/ITreasuryManager.sol";
 
 /**
@@ -17,6 +18,7 @@ contract ContributionReward {
 
     IIncomeManager public incomeManager;
     ITreasuryManager public treasury;
+    IRankReward public rankReward;
 
     uint256 public constant LEVEL_1_BPS = 500; // 5%
     uint256 public constant LEVEL_2_BPS = 300; // 3%
@@ -29,6 +31,7 @@ contract ContributionReward {
     event CoreContractUpdated(address indexed coreContract);
     event IncomeManagerUpdated(address indexed incomeManager);
     event TreasuryUpdated(address indexed treasury);
+    event RankRewardUpdated(address indexed rankReward);
     event SponsorSet(address indexed user, address indexed sponsor);
     event ContributionRewardPaid(
         address indexed beneficiary,
@@ -62,6 +65,12 @@ contract ContributionReward {
         require(_treasury != address(0), "Invalid treasury");
         treasury = ITreasuryManager(_treasury);
         emit TreasuryUpdated(_treasury);
+    }
+
+    function setRankReward(address _rankReward) external onlyOwner {
+        require(_rankReward != address(0), "Invalid rank reward");
+        rankReward = IRankReward(_rankReward);
+        emit RankRewardUpdated(_rankReward);
     }
 
     function setSponsor(address user, address sponsor) external {
@@ -122,6 +131,14 @@ contract ContributionReward {
                     level,
                     acceptedAmount
                 );
+
+                // Contribution is eligible income for Same Rank bonus
+                if (address(rankReward) != address(0)) {
+                    rankReward.processSameRankIncome(
+                        currentSponsor,
+                        acceptedAmount
+                    );
+                }
             }
 
             currentSponsor = sponsors[currentSponsor];

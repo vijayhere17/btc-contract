@@ -7,6 +7,7 @@ interface IIncomeManager {
         Contribution,
         Booster,
         Rank,
+        SameRank,
         Community
     }
 
@@ -20,15 +21,19 @@ interface IIncomeManager {
 
     function getRoiCap(address user) external view returns (uint256);
 
-    function getTotalCap(address user) external view returns (uint256);
+    function getWorkingCap(address user) external view returns (uint256);
 
     function getRemainingRoiCap(address user) external view returns (uint256);
 
-    function getRemainingTotalCap(address user) external view returns (uint256);
+    function getRemainingWorkingCap(address user) external view returns (uint256);
 
     function isRoiCapReached(address user) external view returns (bool);
 
-    function isTotalCapReached(address user) external view returns (bool);
+    function isWorkingCapReached(address user) external view returns (bool);
 
     function isPackageIncomeComplete(address user) external view returns (bool);
+
+    function totalEarned(address user) external view returns (uint256);
+
+    function workingEarned(address user) external view returns (uint256);
 }

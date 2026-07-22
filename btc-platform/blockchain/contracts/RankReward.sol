@@ -8,7 +8,30 @@ import {ITreasuryManager} from "./interfaces/ITreasuryManager.sol";
 /**
  * @title RankReward
  * @notice Rank qualification, differential rank income, and same-rank income.
- * @dev Calculates only. Records via IncomeManager and pays via TreasuryManager working fund.
+ *
+ * Same Rank Bonus — "total eligible income":
+ * -----------------------------------------
+ * For each accepted income event credited to a user (the earner), if the earner's
+ * direct sponsor holds the exact same non-None rank, the sponsor receives 10% of
+ * that accepted amount.
+ *
+ * Eligible income types that trigger Same Rank (and count toward the 10% base):
+ * - ROI
+ * - Contribution
+ * - Booster
+ * - Rank (differential)
+ * - Community
+ *
+ * SameRank income itself does NOT re-trigger Same Rank (no recursive loops).
+ *
+ * Rank income-cap multipliers (architecture present, application gated):
+ * - Default / Q1-Q2 / Q4 / Q6 / Q8 → 3
+ * - Q3 Sapling → 5
+ * - Q5 Forest → 6
+ * - Q7 Ecosphere → 7
+ *
+ * BUSINESS CLARIFICATION REQUIRED before IncomeManager.applyRankCapMultipliers
+ * is enabled: do these multipliers scale the ROI 3X cap, the Working 4X cap, or both?
  */
 contract RankReward {
     address public owner;
@@ -44,6 +67,9 @@ contract RankReward {
     mapping(address => uint256) public maxLegVolume;
     mapping(address => mapping(address => mapping(Rank => uint256))) public legRankCount;
 
+    /// @notice Contracts allowed to report eligible income for Same Rank bonus.
+    mapping(address => bool) public sameRankReporters;
+
     uint256 public constant SAME_RANK_REWARD_BPS = 1000; // 10%
 
     event CoreContractUpdated(address indexed coreContract);
@@ -51,6 +77,7 @@ contract RankReward {
     event CommunityBuilderUpdated(address indexed communityBuilder);
     event IncomeManagerUpdated(address indexed incomeManager);
     event TreasuryUpdated(address indexed treasury);
+    event SameRankReporterUpdated(address indexed reporter, bool status);
     event SponsorSet(address indexed user, address indexed sponsor);
     event RankUpdated(address indexed user, Rank oldRank, Rank newRank);
     event RankIncomePaid(address indexed beneficiary, address indexed fromUser, uint256 amount);
@@ -104,6 +131,12 @@ contract RankReward {
         emit TreasuryUpdated(_treasury);
     }
 
+    function setSameRankReporter(address reporter, bool status) external onlyOwner {
+        require(reporter != address(0), "Invalid reporter");
+        sameRankReporters[reporter] = status;
+        emit SameRankReporterUpdated(reporter, status);
+    }
+
     function setSponsor(address user, address sponsor) external {
         require(msg.sender == coreContract, "Only core contract");
         require(user != address(0), "Invalid user");
@@ -124,6 +157,26 @@ contract RankReward {
         require(rank != Rank.None, "Invalid rank");
         require(rank > userRanks[user], "Rank must increase");
         promoteRank(user, rank);
+    }
+
+    /**
+     * @notice Rank-based cap multiplier values.
+     * @dev NOT applied by IncomeManager until applyRankCapMultipliers is enabled
+     *      after business clarifies the multiplier target.
+     */
+    function getIncomeCapMultiplier(address user) external view returns (uint256) {
+        Rank rank = userRanks[user];
+
+        if (rank >= Rank.Ecosphere) {
+            return 7; // Q7+
+        }
+        if (rank >= Rank.Forest) {
+            return 6; // Q5+
+        }
+        if (rank >= Rank.Sapling) {
+            return 5; // Q3+
+        }
+        return 3;
     }
 
     function processRoiIncome(address user, uint256 roiAmount) external {
@@ -156,32 +209,17 @@ contract RankReward {
         }
     }
 
-    function processSameRankIncome(address user, uint256 totalIncome) external {
-        require(msg.sender == rewardContract, "Only reward contract");
-        require(user != address(0), "Invalid user");
-        require(totalIncome > 0, "Invalid income");
-        require(address(incomeManager) != address(0), "Income manager not set");
-        require(address(treasury) != address(0), "Treasury not set");
-
-        address sponsor = sponsors[user];
-        if (sponsor == address(0)) {
-            return;
-        }
-
-        Rank userRank = userRanks[user];
-        Rank sponsorRank = userRanks[sponsor];
-
-        if (userRank == Rank.None || userRank != sponsorRank) {
-            return;
-        }
-
-        uint256 rewardAmount = (totalIncome * SAME_RANK_REWARD_BPS) / 10000;
-        uint256 paid = _payWorkingRankIncome(sponsor, rewardAmount);
-
-        if (paid > 0) {
-            sameRankIncome[sponsor] += paid;
-            emit SameRankIncomePaid(sponsor, user, paid);
-        }
+    /**
+     * @notice Pays 10% Same Rank bonus on a slice of the earner's eligible income.
+     * @param user Earner who just received eligible income.
+     * @param eligibleIncomeAmount Accepted eligible income amount (see contract docs).
+     */
+    function processSameRankIncome(
+        address user,
+        uint256 eligibleIncomeAmount
+    ) external {
+        require(sameRankReporters[msg.sender], "Not authorized reporter");
+        _processSameRankIncome(user, eligibleIncomeAmount);
     }
 
     function recordPackageVolume(address user, uint256 volume) external {
@@ -473,16 +511,59 @@ contract RankReward {
         address fromUser,
         uint256 rewardAmount
     ) internal returns (uint256 paid) {
-        paid = _payWorkingRankIncome(beneficiary, rewardAmount);
+        paid = _payWorkingIncome(
+            beneficiary,
+            rewardAmount,
+            IIncomeManager.IncomeType.Rank
+        );
         if (paid > 0) {
             rankIncome[beneficiary] += paid;
             emit RankIncomePaid(beneficiary, fromUser, paid);
+            // Rank income is eligible income → may generate Same Rank for beneficiary's sponsor
+            _processSameRankIncome(beneficiary, paid);
         }
     }
 
-    function _payWorkingRankIncome(
+    function _processSameRankIncome(
+        address user,
+        uint256 eligibleIncomeAmount
+    ) internal {
+        if (eligibleIncomeAmount == 0) {
+            return;
+        }
+        if (address(incomeManager) == address(0) || address(treasury) == address(0)) {
+            return;
+        }
+
+        address sponsor = sponsors[user];
+        if (sponsor == address(0)) {
+            return;
+        }
+
+        Rank userRank = userRanks[user];
+        Rank sponsorRank = userRanks[sponsor];
+
+        if (userRank == Rank.None || userRank != sponsorRank) {
+            return;
+        }
+
+        uint256 rewardAmount = (eligibleIncomeAmount * SAME_RANK_REWARD_BPS) / 10000;
+        uint256 paid = _payWorkingIncome(
+            sponsor,
+            rewardAmount,
+            IIncomeManager.IncomeType.SameRank
+        );
+
+        if (paid > 0) {
+            sameRankIncome[sponsor] += paid;
+            emit SameRankIncomePaid(sponsor, user, paid);
+        }
+    }
+
+    function _payWorkingIncome(
         address beneficiary,
-        uint256 rewardAmount
+        uint256 rewardAmount,
+        IIncomeManager.IncomeType incomeType
     ) internal returns (uint256 acceptedAmount) {
         if (rewardAmount == 0) {
             return 0;
@@ -499,7 +580,7 @@ contract RankReward {
         acceptedAmount = incomeManager.recordIncome(
             beneficiary,
             rewardAmount,
-            IIncomeManager.IncomeType.Rank
+            incomeType
         );
 
         if (acceptedAmount == 0) {

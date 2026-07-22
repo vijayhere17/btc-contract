@@ -168,10 +168,10 @@ contract InterdependentReward {
         RoiAccount storage account = roiAccounts[msg.sender];
         require(account.isActive, "ROI not active");
 
-        // Soft-stop if IncomeManager already hit caps
-        if (incomeManager.isPackageIncomeComplete(msg.sender)) {
+        // Soft-stop if ROI cap already reached (working may still be open)
+        if (incomeManager.isRoiCapReached(msg.sender)) {
             _deactivateLocal(account);
-            revert("Package income complete");
+            revert("ROI cap reached");
         }
 
         _refreshDailyBudget();
@@ -187,14 +187,14 @@ contract InterdependentReward {
             payableRoi = remainingDailyBudget;
         }
 
-        // Cap validation — IncomeManager is source of truth
+        // Cap validation — IncomeManager is source of truth (ROI 3X independent)
         payableRoi = incomeManager.recordIncome(
             msg.sender,
             payableRoi,
             IIncomeManager.IncomeType.ROI
         );
 
-        require(payableRoi > 0, "ROI / total income cap reached");
+        require(payableRoi > 0, "ROI cap reached");
 
         dailyBudgetUsed += payableRoi;
         account.lastClaimAt = block.timestamp;
@@ -203,13 +203,13 @@ contract InterdependentReward {
 
         if (address(rankReward) != address(0)) {
             rankReward.processRoiIncome(msg.sender, payableRoi);
+            // ROI is eligible income for Same Rank (10% of this accepted ROI slice)
             rankReward.processSameRankIncome(msg.sender, payableRoi);
         }
 
-        // If package completed during recordIncome, ROI is already deactivated via core
         if (!account.isActive) {
-            // already deactivated
-        } else if (incomeManager.isPackageIncomeComplete(msg.sender)) {
+            // deactivated via onRoiCapReached during recordIncome
+        } else if (incomeManager.isRoiCapReached(msg.sender)) {
             _deactivateLocal(account);
         }
 

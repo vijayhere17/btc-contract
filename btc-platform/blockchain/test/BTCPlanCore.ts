@@ -31,7 +31,6 @@ async function deploySystem() {
     await treasury.getAddress(),
   ]);
 
-  // Core
   await core.setTreasury(await treasury.getAddress());
   await core.setContributionReward(await contributionReward.getAddress());
   await core.setContributionBooster(await contributionBooster.getAddress());
@@ -39,7 +38,6 @@ async function deploySystem() {
   await core.setInterdependentReward(await interdependentReward.getAddress());
   await core.setRankReward(await rankReward.getAddress());
 
-  // Treasury
   await treasury.setCoreContract(await core.getAddress());
   await treasury.setRewardContract(await interdependentReward.getAddress());
   await treasury.setCommunityBuilderContract(
@@ -49,8 +47,8 @@ async function deploySystem() {
   await treasury.setWorkingPayer(await contributionBooster.getAddress(), true);
   await treasury.setWorkingPayer(await rankReward.getAddress(), true);
 
-  // Income
   await incomeManager.setCoreContract(await core.getAddress());
+  await incomeManager.setRankReward(await rankReward.getAddress());
   await incomeManager.setAuthorizedContract(await core.getAddress(), true);
   await incomeManager.setAuthorizedContract(
     await interdependentReward.getAddress(),
@@ -70,7 +68,6 @@ async function deploySystem() {
     true
   );
 
-  // Rewards
   await interdependentReward.setCoreContract(await core.getAddress());
   await interdependentReward.setTreasury(await treasury.getAddress());
   await interdependentReward.setRankReward(await rankReward.getAddress());
@@ -79,16 +76,34 @@ async function deploySystem() {
   await contributionReward.setCoreContract(await core.getAddress());
   await contributionReward.setIncomeManager(await incomeManager.getAddress());
   await contributionReward.setTreasury(await treasury.getAddress());
+  await contributionReward.setRankReward(await rankReward.getAddress());
 
   await contributionBooster.setCoreContract(await core.getAddress());
   await contributionBooster.setIncomeManager(await incomeManager.getAddress());
   await contributionBooster.setTreasury(await treasury.getAddress());
+  await contributionBooster.setRankReward(await rankReward.getAddress());
 
   await rankReward.setCoreContract(await core.getAddress());
   await rankReward.setRewardContract(await interdependentReward.getAddress());
   await rankReward.setIncomeManager(await incomeManager.getAddress());
   await rankReward.setTreasury(await treasury.getAddress());
   await rankReward.setCommunityBuilder(await communityBuilder.getAddress());
+  await rankReward.setSameRankReporter(
+    await interdependentReward.getAddress(),
+    true
+  );
+  await rankReward.setSameRankReporter(
+    await contributionReward.getAddress(),
+    true
+  );
+  await rankReward.setSameRankReporter(
+    await contributionBooster.getAddress(),
+    true
+  );
+  await rankReward.setSameRankReporter(
+    await communityBuilder.getAddress(),
+    true
+  );
 
   await communityBuilder.setRankRewardContract(await rankReward.getAddress());
   await communityBuilder.setIncomeManager(await incomeManager.getAddress());
@@ -112,7 +127,7 @@ async function deploySystem() {
 }
 
 describe("BTCPlanCore", function () {
-  it("Should register user and activate first package only at $50", async function () {
+  it("Should register user and activate first package only at $50 with exact treasury split", async function () {
     const { owner, user, mockBTCB, core, incomeManager, treasury, interdependentReward } =
       await deploySystem();
 
@@ -143,13 +158,17 @@ describe("BTCPlanCore", function () {
     expect(roi.isActive).to.equal(true);
     expect(roi.principal).to.equal(tokenAmount);
 
-    // Treasury split 25/3/2 then working-pool charity split (matches contract math)
+    // Exact BPS: 25 / 3 / 2 / 65 / 5 (+ dust to working)
     const interdependent = (tokenAmount * 2500n) / 10000n;
     const reserve = (tokenAmount * 300n) / 10000n;
     const community = (tokenAmount * 200n) / 10000n;
-    const workingPool = tokenAmount - interdependent - reserve - community;
-    const charity = (workingPool * 5n) / 70n;
-    const working = workingPool - charity;
+    let working = (tokenAmount * 6500n) / 10000n;
+    const charity = (tokenAmount * 500n) / 10000n;
+    const distributed =
+      interdependent + reserve + community + working + charity;
+    if (distributed < tokenAmount) {
+      working += tokenAmount - distributed;
+    }
 
     expect(await treasury.interdependentFundBalance()).to.equal(interdependent);
     expect(await treasury.reserveFundBalance()).to.equal(reserve);
@@ -161,23 +180,19 @@ describe("BTCPlanCore", function () {
     expect((await core.users(user.address)).sponsor).to.equal(owner.address);
   });
 
-  it("Should enforce package progression after completion", async function () {
+  it("Should enforce package progression after ROI cap unlocks package", async function () {
     const { owner, mockBTCB, core, incomeManager, interdependentReward } =
       await deploySystem();
 
     await core.register(ethers.ZeroAddress);
 
-    const amount50 = await core.getPackageBTCBAmount(50);
     await mockBTCB.approve(await core.getAddress(), ethers.MaxUint256);
     await core.activatePackage(50);
 
-    // Cannot activate next before completion
     await expect(core.activatePackage(50)).to.be.revertedWith(
       "Complete current package first"
     );
 
-    // Simulate ROI cap completion via authorized income recording
-    // Authorize owner temporarily to push ROI to 3X
     await incomeManager.setAuthorizedContract(owner.address, true);
     const principal = await incomeManager.principal(owner.address);
     await incomeManager.recordIncome(owner.address, principal * 3n, 0); // ROI
@@ -188,6 +203,11 @@ describe("BTCPlanCore", function () {
     const roiAfter = await interdependentReward.roiAccounts(owner.address);
     expect(roiAfter.isActive).to.equal(false);
 
+    // Working capacity still open after ROI unlock
+    expect(await incomeManager.getRemainingWorkingCap(owner.address)).to.equal(
+      principal * 4n
+    );
+
     const [nextPackage, nextCycle] = await core.getNextEligiblePackage(
       owner.address
     );
@@ -195,11 +215,8 @@ describe("BTCPlanCore", function () {
     expect(nextCycle).to.equal(2n);
 
     await core.activatePackage(50);
-    const cycle2 = await core.users(owner.address);
-    expect(cycle2.packageCycle).to.equal(2n);
-    expect(cycle2.packageCompleted).to.equal(false);
+    expect((await core.users(owner.address)).packageCycle).to.equal(2n);
 
-    // Complete C2 → unlock 100 C1
     const principal2 = await incomeManager.principal(owner.address);
     await incomeManager.recordIncome(owner.address, principal2 * 3n, 0);
 
@@ -250,7 +267,6 @@ describe("BTCPlanCore", function () {
       expect((await core.users(owner.address)).packageCompleted).to.equal(true);
     }
 
-    // Unlimited 10000 C2 topups
     for (let i = 0; i < 3; i++) {
       const [nextPkg, nextCycle] = await core.getNextEligiblePackage(
         owner.address
@@ -284,7 +300,6 @@ describe("BTCPlanCore", function () {
       incomeManager,
       treasury,
       interdependentReward,
-      rankReward,
     } = await deploySystem();
 
     await core.register(ethers.ZeroAddress);

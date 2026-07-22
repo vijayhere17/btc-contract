@@ -15,27 +15,30 @@ describe("ContributionReward", function () {
     const contributionReward = await ethers.deployContract(
       "ContributionReward"
     );
+    const rank = await ethers.deployContract("RankReward");
 
-    // Minimal core mock: owner acts as core
     await contributionReward.setCoreContract(owner.address);
     await contributionReward.setIncomeManager(await income.getAddress());
     await contributionReward.setTreasury(await treasury.getAddress());
+    await contributionReward.setRankReward(await rank.getAddress());
 
     await treasury.setCoreContract(owner.address);
     await treasury.setWorkingPayer(await contributionReward.getAddress(), true);
+    await treasury.setWorkingPayer(await rank.getAddress(), true);
 
     await income.setAuthorizedContract(owner.address, true);
     await income.setAuthorizedContract(
       await contributionReward.getAddress(),
       true
     );
+    await income.setAuthorizedContract(await rank.getAddress(), true);
 
-    // Give sponsors active packages so they can receive income
+    await rank.setSameRankReporter(await contributionReward.getAddress(), true);
+
     await income.startPackage(level1.address, 1_000_000n);
     await income.startPackage(level2.address, 1_000_000n);
     await income.startPackage(level3.address, 1_000_000n);
 
-    // Fund working pool via contribution processing
     const contributionAmount = 10000n;
     await mockBTCB.transfer(await treasury.getAddress(), contributionAmount);
     await treasury.processContribution(contributionAmount);

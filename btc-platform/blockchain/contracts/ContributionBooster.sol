@@ -2,14 +2,15 @@
 pragma solidity ^0.8.28;
 
 import {IIncomeManager} from "./interfaces/IIncomeManager.sol";
+import {IRankReward} from "./interfaces/IRankReward.sol";
 import {ITreasuryManager} from "./interfaces/ITreasuryManager.sol";
 
 /**
  * @title ContributionBooster
  * @notice Extra direct-contribution booster for qualified sponsors.
  * @dev Qualifies by activating $1000 or $3000 within 30 days of joining.
- *      Booster pays an extra 5% on direct contributions for 30 days.
- *      Caps enforced only via IncomeManager.
+ *      Booster pays 10% direct reward on direct contributions for 30 days.
+ *      Caps enforced only via IncomeManager (Working 4X).
  */
 contract ContributionBooster {
     address public owner;
@@ -17,8 +18,9 @@ contract ContributionBooster {
 
     IIncomeManager public incomeManager;
     ITreasuryManager public treasury;
+    IRankReward public rankReward;
 
-    uint256 public constant BOOSTER_REWARD_BPS = 500; // Extra 5%
+    uint256 public constant BOOSTER_REWARD_BPS = 1000; // 10% Direct Reward
     uint256 public constant QUALIFICATION_PERIOD = 30 days;
     uint256 public constant BOOSTER_PERIOD = 30 days;
 
@@ -36,6 +38,7 @@ contract ContributionBooster {
     event CoreContractUpdated(address indexed coreContract);
     event IncomeManagerUpdated(address indexed incomeManager);
     event TreasuryUpdated(address indexed treasury);
+    event RankRewardUpdated(address indexed rankReward);
     event UserRegistered(address indexed user, address indexed sponsor);
     event BoosterQualified(address indexed user, uint256 expiresAt);
     event BoosterRewardPaid(
@@ -69,6 +72,12 @@ contract ContributionBooster {
         require(_treasury != address(0), "Invalid treasury");
         treasury = ITreasuryManager(_treasury);
         emit TreasuryUpdated(_treasury);
+    }
+
+    function setRankReward(address _rankReward) external onlyOwner {
+        require(_rankReward != address(0), "Invalid rank reward");
+        rankReward = IRankReward(_rankReward);
+        emit RankRewardUpdated(_rankReward);
     }
 
     function registerUser(address user, address sponsor) external {
@@ -158,6 +167,11 @@ contract ContributionBooster {
         sponsorAccount.boosterIncome += acceptedAmount;
 
         emit BoosterRewardPaid(sponsor, user, acceptedAmount);
+
+        // Booster is eligible income for Same Rank bonus
+        if (address(rankReward) != address(0)) {
+            rankReward.processSameRankIncome(sponsor, acceptedAmount);
+        }
     }
 
     function isBoosterActive(address user) external view returns (bool) {

@@ -274,24 +274,54 @@ contract BTCPlanCore is ReentrancyGuard {
     }
 
     /**
-     * @notice Marks the user's current package complete so the next package can unlock.
-     * @dev Only IncomeManager may call this when ROI or Total income cap is reached.
+     * @notice ROI 3X reached: stop ROI and unlock next-package progression.
+     * @dev Working income may continue until Working 4X or next activation.
      */
-    function completePackage(address user) external {
+    function onRoiCapReached(address user) external {
         require(msg.sender == address(incomeManager), "Only income manager");
         require(user != address(0), "Invalid user");
-
-        User storage account = users[user];
-        require(account.isActive, "User not registered");
-        require(account.packageAmount > 0, "No active package");
-        require(!account.packageCompleted, "Already completed");
-
-        account.packageCompleted = true;
 
         if (address(interdependentReward) != address(0)) {
             interdependentReward.deactivateRoi(user);
         }
 
+        _markPackageCompleted(user);
+    }
+
+    /**
+     * @notice Working 4X reached: unlock next-package progression.
+     * @dev ROI may continue until ROI 3X or next activation.
+     */
+    function onWorkingCapReached(address user) external {
+        require(msg.sender == address(incomeManager), "Only income manager");
+        require(user != address(0), "Invalid user");
+        _markPackageCompleted(user);
+    }
+
+    /**
+     * @notice Both independent caps exhausted — final package income closed.
+     */
+    function completePackage(address user) external {
+        require(msg.sender == address(incomeManager), "Only income manager");
+        require(user != address(0), "Invalid user");
+
+        if (address(interdependentReward) != address(0)) {
+            interdependentReward.deactivateRoi(user);
+        }
+
+        _markPackageCompleted(user);
+    }
+
+    function _markPackageCompleted(address user) internal {
+        User storage account = users[user];
+        require(account.isActive, "User not registered");
+        require(account.packageAmount > 0, "No active package");
+
+        if (account.packageCompleted) {
+            return;
+        }
+
+        account.packageCompleted = true;
         emit PackageCompleted(user, account.packageAmount, account.packageCycle);
     }
 

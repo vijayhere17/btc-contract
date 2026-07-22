@@ -39,10 +39,12 @@ contract TreasuryManager is ReentrancyGuard {
     uint256 public totalCommunityPaid;
     uint256 public totalCharityPaid;
 
-    uint256 public constant INTERDEPENDENT_BPS = 2500; // 25%
+    uint256 public constant INTERDEPENDENT_BPS = 2500; // 25% ROI Fund
     uint256 public constant RESERVE_BPS = 300; // 3%
     uint256 public constant COMMUNITY_BPS = 200; // 2%
-    // Working pool = remaining 70%; charity = 5% of total = workingPool * 5/70
+    uint256 public constant WORKING_BPS = 6500; // 65%
+    uint256 public constant CHARITY_BPS = 500; // 5%
+    // 2500 + 300 + 200 + 6500 + 500 = 10000
 
     event CoreContractUpdated(address indexed coreContract);
     event RewardContractUpdated(address indexed rewardContract);
@@ -109,16 +111,22 @@ contract TreasuryManager is ReentrancyGuard {
         require(msg.sender == coreContract, "Only core contract");
         require(amount > 0, "Invalid amount");
 
+        // Exact basis-point splits (not derived from a residual "70% pool").
         uint256 interdependentAmount = (amount * INTERDEPENDENT_BPS) / 10000;
         uint256 reserveAmount = (amount * RESERVE_BPS) / 10000;
         uint256 communityAmount = (amount * COMMUNITY_BPS) / 10000;
+        uint256 workingAmount = (amount * WORKING_BPS) / 10000;
+        uint256 charityAmount = (amount * CHARITY_BPS) / 10000;
 
-        uint256 workingPool =
-            amount - interdependentAmount - reserveAmount - communityAmount;
-
-        // 5% of total = workingPool * 5 / 70; remainder (65% of total) stays working
-        uint256 charityAmount = (workingPool * 5) / 70;
-        uint256 workingAmount = workingPool - charityAmount;
+        // Any wei lost to flooring is assigned to Working so buckets sum to `amount`.
+        uint256 distributed = interdependentAmount
+            + reserveAmount
+            + communityAmount
+            + workingAmount
+            + charityAmount;
+        if (distributed < amount) {
+            workingAmount += amount - distributed;
+        }
 
         interdependentFundBalance += interdependentAmount;
         reserveFundBalance += reserveAmount;

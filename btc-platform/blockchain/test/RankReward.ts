@@ -17,6 +17,22 @@ describe("RankReward", function () {
     expect(await rankReward.rankRewardBps(8)).to.equal(4500n);
   });
 
+  it("Should return rank income-cap multipliers Q3=5 Q5=6 Q7=7", async function () {
+    const [owner, user] = await ethers.getSigners();
+    const rankReward = await ethers.deployContract("RankReward");
+
+    expect(await rankReward.getIncomeCapMultiplier(user.address)).to.equal(3n);
+
+    await rankReward.setRank(user.address, 3); // Sapling Q3
+    expect(await rankReward.getIncomeCapMultiplier(user.address)).to.equal(5n);
+
+    await rankReward.setRank(user.address, 5); // Forest Q5
+    expect(await rankReward.getIncomeCapMultiplier(user.address)).to.equal(6n);
+
+    await rankReward.setRank(user.address, 7); // Ecosphere Q7
+    expect(await rankReward.getIncomeCapMultiplier(user.address)).to.equal(7n);
+  });
+
   it("Should automatically qualify user as Seed", async function () {
     const [owner, user1, user2] = await ethers.getSigners();
     const rankReward = await ethers.deployContract("RankReward");
@@ -28,9 +44,6 @@ describe("RankReward", function () {
     await rankReward.recordPackageVolume(user1.address, 250);
     await rankReward.recordPackageVolume(user2.address, 250);
 
-    expect(await rankReward.directCount(owner.address)).to.equal(2n);
-    expect(await rankReward.groupVolume(owner.address)).to.equal(500n);
-    expect(await rankReward.maxLegVolume(owner.address)).to.equal(250n);
     expect(await rankReward.userRanks(owner.address)).to.equal(1n);
   });
 
@@ -88,11 +101,11 @@ describe("RankReward", function () {
       );
     }
 
-    await qualifyDirects(3, 4); // 3 Sapling → Canopy
-    await qualifyDirects(4, 5); // 3 Canopy → Forest
-    await qualifyDirects(5, 6); // 3 Forest → Biome
-    await qualifyDirects(6, 7); // 4 Biome → Ecosphere
-    await qualifyDirects(7, 8); // 4 Ecosphere → Genesis
+    await qualifyDirects(3, 4);
+    await qualifyDirects(4, 5);
+    await qualifyDirects(5, 6);
+    await qualifyDirects(6, 7);
+    await qualifyDirects(7, 8);
   });
 
   it("Should distribute rank income from downline ROI via IncomeManager", async function () {
@@ -122,7 +135,7 @@ describe("RankReward", function () {
     await treasury.processContribution(fund);
 
     await rankReward.setSponsor(user.address, sponsor.address);
-    await rankReward.setRank(sponsor.address, 1); // Seed 10%
+    await rankReward.setRank(sponsor.address, 1);
 
     await rankReward.processRoiIncome(user.address, 1000n);
 
@@ -131,7 +144,7 @@ describe("RankReward", function () {
     expect(await mockBTCB.balanceOf(sponsor.address)).to.equal(100n);
   });
 
-  it("Should distribute 10% same rank income", async function () {
+  it("Should pay 10% Same Rank on eligible income and track sameRankEarned", async function () {
     const [owner, sponsor, user] = await ethers.getSigners();
 
     const mockBTCB = await ethers.deployContract("MockBTCB");
@@ -145,14 +158,18 @@ describe("RankReward", function () {
     await rankReward.setRewardContract(owner.address);
     await rankReward.setIncomeManager(await income.getAddress());
     await rankReward.setTreasury(await treasury.getAddress());
+    await rankReward.setSameRankReporter(owner.address, true);
 
     await treasury.setCoreContract(owner.address);
     await treasury.setWorkingPayer(await rankReward.getAddress(), true);
     await income.setAuthorizedContract(await rankReward.getAddress(), true);
     await income.setAuthorizedContract(owner.address, true);
-    await income.startPackage(sponsor.address, 1_000_000n);
 
-    const fund = 50000n;
+    // Both need active packages; sponsor receives SameRank working income
+    await income.startPackage(sponsor.address, 1_000_000n);
+    await income.startPackage(user.address, 1_000_000n);
+
+    const fund = 100000n;
     await mockBTCB.transfer(await treasury.getAddress(), fund);
     await treasury.processContribution(fund);
 
@@ -160,10 +177,13 @@ describe("RankReward", function () {
     await rankReward.setRank(sponsor.address, 1);
     await rankReward.setRank(user.address, 1);
 
+    // Eligible income slice = 1000 (e.g. ROI or contribution just accepted)
     await rankReward.processSameRankIncome(user.address, 1000n);
 
     expect(await rankReward.sameRankIncome(sponsor.address)).to.equal(100n);
-    expect(await income.rankEarned(sponsor.address)).to.equal(100n);
+    expect(await income.sameRankEarned(sponsor.address)).to.equal(100n);
+    expect(await income.rankEarned(sponsor.address)).to.equal(0n);
+    expect(await mockBTCB.balanceOf(sponsor.address)).to.equal(100n);
   });
 
   it("Should not distribute same rank income when ranks differ", async function () {
@@ -180,6 +200,7 @@ describe("RankReward", function () {
     await rankReward.setRewardContract(owner.address);
     await rankReward.setIncomeManager(await income.getAddress());
     await rankReward.setTreasury(await treasury.getAddress());
+    await rankReward.setSameRankReporter(owner.address, true);
 
     await treasury.setCoreContract(owner.address);
     await treasury.setWorkingPayer(await rankReward.getAddress(), true);

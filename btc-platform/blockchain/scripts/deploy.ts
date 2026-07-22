@@ -113,6 +113,7 @@ async function main() {
 
   // IncomeManager wiring
   await (await income.setCoreContract(await core.getAddress())).wait();
+  await (await income.setRankReward(await rank.getAddress())).wait();
   await (
     await income.setAuthorizedContract(await core.getAddress(), true)
   ).wait();
@@ -159,11 +160,15 @@ async function main() {
   await (
     await contributionReward.setTreasury(await treasury.getAddress())
   ).wait();
+  await (
+    await contributionReward.setRankReward(await rank.getAddress())
+  ).wait();
 
   // Booster wiring
   await (await booster.setCoreContract(await core.getAddress())).wait();
   await (await booster.setIncomeManager(await income.getAddress())).wait();
   await (await booster.setTreasury(await treasury.getAddress())).wait();
+  await (await booster.setRankReward(await rank.getAddress())).wait();
 
   // Rank wiring
   await (await rank.setCoreContract(await core.getAddress())).wait();
@@ -174,6 +179,18 @@ async function main() {
   await (await rank.setTreasury(await treasury.getAddress())).wait();
   await (
     await rank.setCommunityBuilder(await community.getAddress())
+  ).wait();
+  await (
+    await rank.setSameRankReporter(await interReward.getAddress(), true)
+  ).wait();
+  await (
+    await rank.setSameRankReporter(await contributionReward.getAddress(), true)
+  ).wait();
+  await (
+    await rank.setSameRankReporter(await booster.getAddress(), true)
+  ).wait();
+  await (
+    await rank.setSameRankReporter(await community.getAddress(), true)
   ).wait();
 
   // Community wiring

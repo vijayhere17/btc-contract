@@ -2,6 +2,13 @@
 pragma solidity ^0.8.28;
 
 interface IBTCPlanCore {
+    /// @notice ROI 3X reached — deactivate ROI and unlock next package.
+    function onRoiCapReached(address user) external;
+
+    /// @notice Working 4X reached — unlock next package (ROI may still run).
+    function onWorkingCapReached(address user) external;
+
+    /// @notice Both independent caps exhausted — final package income shutdown.
     function completePackage(address user) external;
 
     function users(address user)

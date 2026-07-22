@@ -46,18 +46,22 @@ describe("CommunityBuilder", function () {
     const rankReward = await ethers.deployContract("RankReward");
     const income = await ethers.deployContract("IncomeManager");
 
-    await communityBuilder.setRankRewardContract(await rankReward.getAddress());
-    await communityBuilder.setIncomeManager(await income.getAddress());
-    await rankReward.setCommunityBuilder(await communityBuilder.getAddress());
-    await treasury.setCommunityBuilderContract(
-      await communityBuilder.getAddress()
-    );
+  await communityBuilder.setRankRewardContract(await rankReward.getAddress());
+  await communityBuilder.setIncomeManager(await income.getAddress());
+  await rankReward.setCommunityBuilder(await communityBuilder.getAddress());
+  await treasury.setCommunityBuilderContract(
+    await communityBuilder.getAddress()
+  );
+  await rankReward.setSameRankReporter(
+    await communityBuilder.getAddress(),
+    true
+  );
 
-    await income.setAuthorizedContract(owner.address, true);
-    await income.setAuthorizedContract(
-      await communityBuilder.getAddress(),
-      true
-    );
+  await income.setAuthorizedContract(owner.address, true);
+  await income.setAuthorizedContract(
+    await communityBuilder.getAddress(),
+    true
+  );
 
     // Large principals so community claims are not capped
     for (const u of [q5, q6, q7, q8]) {
